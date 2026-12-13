@@ -1,0 +1,195 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Modbus Exporter v0.1.4 is a Prometheus
+    # exporter for Modbus TCP devices (for
+    # example solar inverters, power meters
+    # and data loggers): it polls the holding
+    # and input registers you configure
+    # (function codes 3 and 4, read-only; it
+    # never writes to a device) and serves
+    # the values as Prometheus metrics at
+    # /metrics, with a /health liveness
+    # endpoint, for a Prometheus server you
+    # supply. There is no web interface. It
+    # contains no Modbus device and no
+    # Prometheus server; both are yours to
+    # supply, and the device must be
+    # reachable from the NAS over the
+    # network. Packaged from the upstream
+    # author's own Docker Hub image
+    # atrabilis/modbus-exporter:v0.1.4,
+    # version-pinned for amd64 and arm64
+    # (verified from the Docker Hub and
+    # registry APIs), not latest. One
+    # container, no database. Licence: MIT
+    # (upstream LICENSE bundled verbatim as
+    # upstream-LICENSE.txt); the Modbus and
+    # Prometheus names belong to their
+    # owners and are not used to endorse
+    # this package.
+    image: atrabilis/modbus-exporter:v0.1.4
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS data folder is mounted at
+    # /data. On first start the wrapper
+    # below seeds a template config.yml
+    # into it with mode 600 and never
+    # overwrites it afterwards. The seeded
+    # file polls nothing (devices: []), so
+    # the exporter starts, /health answers
+    # and /metrics is empty until you edit
+    # data/config.yml with the NAS file
+    # manager: replace the devices: [] line
+    # with your devices (address, port,
+    # slave/unit id, register, function
+    # code, datatype, words, offset and
+    # gain, exactly as the commented
+    # template and the upstream README
+    # describe), keep poll_interval above
+    # zero, then restart the app. Modbus
+    # TCP has no login in this exporter:
+    # there is no device credential to
+    # store, and none is packaged or
+    # generated; the configuration holds
+    # only device addresses and register
+    # definitions. Privacy: anyone who can
+    # read the app data folder can read
+    # config.yml, including your device
+    # addresses; protect and back it up.
+    # Deleting the app data folder deletes
+    # the configuration (disclosed in all
+    # 26 languages).
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    # HTTP port only (9105 inside the
+    # container): point your Prometheus
+    # scrape job at
+    # http://<NAS>:19008/metrics.
+    # Authentication: NONE. Upstream has
+    # no login: anyone who can reach the
+    # port can read every exported metric,
+    # which reveals your device names, IP
+    # addresses, register values and any
+    # string-register contents, over plain
+    # HTTP. Keep this port on a trusted LAN
+    # only, never expose it to the internet
+    # or forward it through your router,
+    # and use a VPN if Prometheus runs
+    # elsewhere. Only this one host port is
+    # published; the exporter connects out
+    # to the Modbus TCP devices you
+    # configured.
+    ports:
+      - "19008:9105"
+    # Third-party API disclosure: the
+    # exporter connects only to the Modbus
+    # TCP device addresses and ports you
+    # configured in config.yml, at the
+    # configured poll interval, and sends
+    # only Modbus read requests (function
+    # codes 3 and 4) for the registers you
+    # configured; it never writes to a
+    # device. If you configure a hostname
+    # instead of an IP address, that name
+    # is resolved with DNS. It contacts no
+    # other service, sends no analytics or
+    # telemetry, and makes no version
+    # checks. This is disclosed in the
+    # .lang in all 26 languages.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+      - HOME=/data
+    # Runs as the unprivileged user
+    # 65534:65534 from the start; no root
+    # phase. The upstream image sets no
+    # USER (its alpine base defaults to
+    # root), but the exporter only reads
+    # its world-readable program file and
+    # the seeded config.yml in the app data
+    # folder, writes only that seeded
+    # template on first start, and listens
+    # on the unprivileged port 9105, so no
+    # root operation is needed. No
+    # privileged mode, host networking,
+    # devices or docker socket are needed.
+    user: "65534:65534"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /data
+        if [ ! -f /data/config.yml ]; then
+          umask 077
+          cat > /data/config.yml <<'EOF'
+        # Modbus Exporter configuration. This seeded file polls
+        # nothing yet. To monitor a device, delete the
+        # "devices: []" line below, uncomment and adapt the
+        # example device, save, then restart the app.
+        # Keep poll_interval above zero (for example 60s):
+        # the exporter does not start with a zero interval.
+        # protocol must be "modbus-tcp"; function_code is 3
+        # (holding registers) or 4 (input registers), read-only.
+        # Set gain for every register (1 if no scaling): an
+        # omitted gain exports 0. offset is subtracted from
+        # register before reading, per slave. datatype is
+        # case-sensitive, for example U16, S16, U32, U32LE,
+        # F32BE, F32LE or UTF-8, and words must match it
+        # (1 word: U8/U16/S16; 2 words: U32/S32/F32 family;
+        # 4 words: 64-bit types). See the upstream README for
+        # the full datatype list and register-map notes.
+        #
+        poll_interval: 60s
+        devices: []
+        #
+        # Example (remove the leading '# ' and the devices: []
+        # line above to use it):
+        #
+        # devices:
+        #   - name: "inverter"
+        #     protocol: "modbus-tcp"
+        #     address: "192.168.1.10"
+        #     port: 502
+        #     timeout: 1s
+        #     slaves:
+        #       - name: "inverter_1"
+        #         slave_id: 1
+        #         offset: 1
+        #         modbus_registers:
+        #           - register: 5008
+        #             function_code: 4
+        #             name: "internal_temperature"
+        #             description: "Internal temperature"
+        #             words: 1
+        #             datatype: "S16"
+        #             unit: "C"
+        #             gain: 0.1
+        #
+        # Keep this folder private: it lists your device
+        # addresses and register definitions.
+        EOF
+          chmod 600 /data/config.yml
+        fi
+        exec /usr/local/bin/modbus-exporter --config /data/config.yml --listen :9105
+    healthcheck:
+      # HTTP probe of the upstream /health
+      # endpoint with the alpine image's own
+      # busybox wget (no_proxy above keeps
+      # the loopback probe direct): exits 0
+      # only when the exporter answers.
+      # /health needs no device connection,
+      # so this also passes before any
+      # device is configured.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9105/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+x-app-meta:
+  web:
+    port: 19008
+    protocol: http
